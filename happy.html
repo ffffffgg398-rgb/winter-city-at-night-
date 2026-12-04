@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#040819">
+<title>На крыше · ночной город</title>
+<style>
+  html,body{margin:0;height:100%;background:#040819;overflow:hidden}
+  canvas{display:block;width:100vw;height:100vh;touch-action:none}
+  #hint{position:fixed;top:14px;left:0;right:0;text-align:center;
+    font:12px/1.4 monospace;color:#9fb4e8;letter-spacing:.5px;
+    pointer-events:none;opacity:.85;animation:fade 1s 6s forwards}
+  @keyframes fade{to{opacity:0}}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hint">· проведи пальцем, чтобы осмотреться ·</div>
+<script>
+'use strict';
+const cv=document.getElementById('c'),ctx=cv.getContext('2d',{alpha:false});
+const R=(a,b)=>a+Math.random()*(b-a),clamp=(v,a,b)=>v<a?a:v>b?b:v,lerp=(a,b,t)=>a+(b-a)*t;
+let W,H,DPR,CELL=4,DOT=2,horizonY,roofY,vpX,vign;
+let city,roof,blds=[],far=[],stars=[],snow=[],cars=[],flick=[],fairy=[],blinkY=0,blinkX=0;
+let camX=0,camY=0,tCamX=0,tCamY=0,drag=null,lastTouch=-99,time=0,t0=performance.now();
+
+const hw=y=>{const t=clamp((y-horizonY)/(roofY-horizonY),0,1);return lerp(W*.015,W*.36,Math.pow(t,1.25));};
+
+function genCity(){
+  blds=[];far=[];
+  let x=-R(0,20);
+  while(x<W*.30){const w=R(W*.06,W*.13);blds.push({x,w,top:R(H*.20,H*.42),bot:horizonY+H*.02,warm:Math.random()<.5});x+=w+R(2,8);}
+  x=W+R(0,20);
+  while(x>W*.70){const w=R(W*.06,W*.13);x-=w;blds.push({x,w,top:R(H*.18,H*.40),bot:horizonY+H*.02,warm:Math.random()<.5});x-=R(2,8);}
+  let fx=0;while(fx<W){const w=R(W*.04,W*.09);far.push({x:fx,w,top:horizonY-R(H*.03,H*.10)});fx+=w+R(1,4);}
+}
+
+function buildCity(){
+  city=document.createElement('canvas');city.width=W*DPR;city.height=H*DPR;
+  const g=city.getContext('2d');g.scale(DPR,DPR);
+  g.fillStyle='#040819';g.fillRect(0,0,W,H);
+  const d=(x,y,c)=>{g.fillStyle=c;g.fillRect(x+(CELL-DOT)/2,y+(CELL-DOT)/2,DOT,DOT);};
+  for(let y=0;y<H;y+=CELL)for(let x=0;x<W;x+=CELL){
+    let c=null;
+    if(y<horizonY){
+      if(Math.random()<.16)c='rgba(140,160,220,'+R(.05,.16).toFixed(2)+')';
+      for(const b of far)if(x>=b.x&&x<b.x+b.w&&y>=b.top){c=Math.random()<.10?'rgba(255,210,140,.5)':'rgba(90,110,180,.25)';break;}
+    }else if(y<roofY){
+      const w=hw(y),L=vpX-w,Rt=vpX+w,k=(y-horizonY)/(roofY-horizonY);let inB=false;
+      for(const b of blds)if(x>=b.x&&x<b.x+b.w&&y>=b.top&&y<=b.bot){inB=true;
+        const gx=Math.round((x-b.x)/CELL),gy=Math.round((y-b.top)/CELL);
+        if(gx%3===1&&gy%3===1){const r=Math.random();
+          c=r<.30?(b.warm?'rgba(255,205,120,.9)':'rgba(150,220,255,.8)'):r<.42?'rgba(255,240,200,.35)':'rgba(70,90,150,.3)';}
+        else c='rgba(60,80,140,.22)';break;}
+      if(!inB){
+        if(x>L&&x<Rt)c='rgba(120,110,190,'+(0.10+0.10*k).toFixed(2)+')';
+        else if(x>=Rt){const f=clamp(1-(x-Rt)/(W*.25),0,1);c='rgba(255,150,170,'+(0.10+0.45*k*f).toFixed(2)+')';}
+        else{const f=clamp(1-(L-x)/(W*.25),0,1);c='rgba(110,140,230,'+(0.08+0.30*k*f).toFixed(2)+')';}
+      }
+    }
+    if(c)d(x,y,c);
+  }
+  // фонари вдоль проспекта
+  for(const t of[.25,.5,.8]){const y=lerp(horizonY,roofY,t*t),w=hw(y),ph=CELL*(3+6*t);
+    for(const s of[-1,1]){const px=vpX+s*(w+CELL*2);
+      g.fillStyle='rgba(150,170,220,.5)';for(let yy=y-ph;yy<y;yy+=CELL)g.fillRect(px,yy,DOT,DOT);
+      g.fillStyle='rgba(255,210,130,.95)';g.fillRect(px-CELL,y-ph-CELL,CELL*2+DOT,CELL);}}
+  // луна из точек
+  const mx=W*.78,my=H*.12,mr=W*.05;
+  for(let y=my-mr;y<=my+mr;y+=CELL)for(let x=mx-mr;x<=mx+mr;x+=CELL){
+    const q=Math.hypot(x-mx,y-my);if(q<mr)d(x,y,'rgba(230,240,255,'+(0.9-q/mr*.5).toFixed(2)+')');}
+}
+
+function buildRoof(){
+  roof=document.createElement('canvas');roof.width=W*DPR;roof.height=H*DPR;
+  const g=roof.getContext('2d');g.scale(DPR,DPR);fairy=[];
+  const d=(x,y,c)=>{g.fillStyle=c;g.fillRect(x+(CELL-DOT)/2,y+(CELL-DOT)/2,DOT,DOT);};
+  for(let y=roofY;y<H;y+=CELL)for(let x=0;x<W;x+=CELL){
+    const row=Math.round((y-roofY)/CELL);
+    if(row<2)d(x,y,Math.random()<.4?'rgba(240,248,255,.95)':'rgba(190,205,230,.75)'); // снег на парапете
+    else if(row<5)d(x,y,'rgba(90,105,140,.5)');
+    else d(x,y,Math.random()<.06?'rgba(230,240,255,.5)':'rgba(70,85,120,'+R(.2,.4).toFixed(2)+')');
+    if(row===1&&Math.round(x/CELL)%6===0)fairy.push({x,y,ph:R(0,6)});
+  }
+  // антенна
+  blinkX=W*.13;blinkY=roofY-H*.22;
+  g.fillStyle='rgba(130,140,170,.6)';
+  for(let y=blinkY;y<roofY;y+=CELL)g.fillRect(blinkX,y,DOT,DOT);
+  for(const yy of[blinkY+H*.05,blinkY+H*.11])g.fillRect(blinkX-CELL*3,yy,CELL*6,DOT);
+  // вентиляция на полу
+  g.fillStyle='rgba(120,135,170,.55)';
+  for(let y=H*.93;y<H*.985;y+=CELL)for(let x=W*.76;x<W*.90;x+=CELL)d(x,y,'rgba(120,135,170,.55)');
+  d(W*.83,H*.95,'rgba(200,215,240,.8)');
+}
+
+function initDyn(){
+  stars=[];snow=[];cars=[];flick=[];
+  for(let i=0;i<50;i++)stars.push({x:R(0,W),y:R(0,horizonY*.9),ph:R(0,6),sp:R(.5,2),big:Math.random()<.15});
+  const n=Math.round(W*H/4500);
+  for(let i=0;i<n;i++)snow.push({x:R(0,W),y:R(0,H),vy:R(18,55),vx:R(-6,6),ph:R(0,6),fl:Math.random()<.14,s:R(2,3)});
+  for(let i=0;i<6;i++)cars.push({lane:i%2?1:-1,t:Math.random(),sp:R(.05,.11)});
+  for(let i=0;i<12;i++){const b=blds[Math.floor(R(0,blds.length))];
+    flick.push({x:b.x+R(CELL,b.w-CELL),y:R(b.top+CELL,b.bot-CELL),ph:R(0,6),sp:R(.3,1.2)});}
+}
+
+function resize(){
+  W=innerWidth;H=innerHeight;DPR=Math.min(2,devicePixelRatio||1);
+  cv.width=W*DPR;cv.height=H*DPR;ctx.setTransform(DPR,0,0,DPR,0,0);
+  CELL=W<500?4:5;DOT=2;
+  horizonY=H*.50;roofY=H*.845;vpX=W*.5;
+  genCity();buildCity();buildRoof();initDyn();
+  vign=ctx.createRadialGradient(W/2,H*.45,H*.3,W/2,H*.55,H*.85);
+  vign.addColorStop(0,'rgba(0,0,0,0)');vign.addColorStop(1,'rgba(2,4,14,.55)');
+}
+
+function frame(now){
+  const dt=Math.min(.05,(now-t0)/1000);t0=now;time+=dt;
+  if(time-lastTouch>4){tCamX*=.995;tCamY*=.995;}
+  camX+=(tCamX-camX)*.06;camY+=(tCamY-camY)*.06;
+  const cx=camX+Math.sin(time*.23)*4,cy=camY+Math.sin(time*.6)*2.5;
+  ctx.fillStyle='#040819';ctx.fillRect(0,0,W,H);
+  ctx.drawImage(city,cx*.35,cy*.35,W,H);
+  // звёзды
+  for(const s of stars){const a=.25+.75*Math.abs(Math.sin(time*s.sp+s.ph));
+    ctx.fillStyle='rgba(235,242,255,'+a.toFixed(2)+')';
+    const x=s.x+cx*.2,y=s.y+cy*.2;
+    if(s.big){ctx.fillRect(x-2,y,5,1);ctx.fillRect(x,y-2,1,5);}else ctx.fillRect(x,y,2,2);}
+  // мерцающие окна
+  for(const f of flick){const a=Math.max(0,Math.sin(time*f.sp+f.ph));
+    if(a>.1){ctx.fillStyle='rgba(255,220,150,'+(a*.9).toFixed(2)+')';ctx.fillRect(f.x+cx*.35,f.y+cy*.35,DOT,DOT);}}
+  // разметка проспекта (бежит к нам)
+  for(let i=0;i<8;i++){const t=((i/8)+time*.10)%1,y=lerp(horizonY,roofY,t*t),s=1+t*4;
+    ctx.fillStyle='rgba(255,174,52,'+(0.35+0.6*t).toFixed(2)+')';
+    ctx.fillRect(vpX-s/2+cx*.35,y+cy*.35,s,s*2);}
+  // машины
+  for(const c of cars){c.t+=c.sp*dt*c.lane;
+    if(c.t>1)c.t=0;if(c.t<0)c.t=1;
+    const y=lerp(horizonY,roofY,c.t*c.t),w=hw(y),x=vpX+c.lane*w*.45,s=1+c.t*3;
+    ctx.fillStyle=c.lane>0?'rgba(255,246,216,.95)':'rgba(255,90,77,.9)';
+    ctx.fillRect(x-s+cx*.35,y+cy*.35,s,s);ctx.fillRect(x+s+cx*.35,y+cy*.35,s,s);}
+  ctx.drawImage(roof,cx*.9,cy*.9,W,H);
+  // гирлянда + огонёк антенны
+  for(const f of fairy){const a=.5+.5*Math.sin(time*2+f.ph);
+    ctx.fillStyle='rgba(255,190,110,'+(0.4+0.6*a).toFixed(2)+')';ctx.fillRect(f.x+cx*.9,f.y+cy*.9,DOT,DOT);}
+  if(Math.sin(time*2.2)>.55){ctx.fillStyle='rgba(255,70,60,.95)';ctx.fillRect(blinkX-1+cx*.9,blinkY-2+cy*.9,3,3);}
+  // снег
+  for(const p of snow){p.y+=p.vy*dt;p.x+=(p.vx+Math.sin(time+p.ph)*6)*dt;
+    if(p.y>H+6){p.y=-6;p.x=R(0,W);}if(p.x>W+6)p.x=-6;if(p.x<-6)p.x=W+6;
+    const x=p.x+cx*1.15,y=p.y+cy*1.15;
+    ctx.fillStyle='rgba(240,246,255,'+R(.5,.9).toFixed(2)+')';
+    if(p.fl){const s=p.s+2;ctx.fillRect(x-s,y,2*s+1,1);ctx.fillRect(x,y-s,1,2*s+1);
+      ctx.fillRect(x-s*.7,y-s*.7,1,1);ctx.fillRect(x+s*.7,y-s*.7,1,1);
+      ctx.fillRect(x-s*.7,y+s*.7,1,1);ctx.fillRect(x+s*.7,y+s*.7,1,1);}
+    else ctx.fillRect(x,y,p.s,p.s);}
+  ctx.fillStyle=vign;ctx.fillRect(0,0,W,H);
+  requestAnimationFrame(frame);
+}
+
+cv.addEventListener('pointerdown',e=>{drag={x:e.clientX,y:e.clientY,cx:tCamX,cy:tCamY};lastTouch=time;cv.setPointerCapture(e.pointerId);});
+cv.addEventListener('pointermove',e=>{if(!drag)return;lastTouch=time;
+  tCamX=clamp(drag.cx+(e.clientX-drag.x)*.25,-40,40);tCamY=clamp(drag.cy+(e.clientY-drag.y)*.15,-20,20);});
+cv.addEventListener('pointerup',()=>drag=null);
+cv.addEventListener('pointercancel',()=>drag=null);
+addEventListener('resize',resize);
+document.addEventListener('visibilitychange',()=>{t0=performance.now();});
+resize();requestAnimationFrame(frame);
+</script>
+</body>
+</html>
